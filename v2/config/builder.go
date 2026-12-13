@@ -18,7 +18,6 @@ import (
 	sdns "github.com/sagernet/sing-box/dns"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common/json/badoption"
-	"github.com/sagernet/wireguard-go/hiddify"
 )
 
 const (
@@ -192,7 +191,7 @@ func setOutbounds(options *option.Options, input *option.Options, opt *HiddifyOp
 		// 	FakePacketsDelay: opt.Warp.FakePacketDelay,
 		// 	FakePacketsMode:  opt.Warp.FakePacketMode,
 		// })
-		out, err := GenerateWarpSingboxNew("p1", &hiddify.NoiseOptions{})
+		out, err := GenerateWarpSingboxNew("p1", &option.WireGuardNoiseOptions{})
 		if err != nil {
 			return fmt.Errorf("failed to generate warp config: %v", err)
 		}
@@ -353,12 +352,14 @@ func setOutbounds(options *option.Options, input *option.Options, opt *HiddifyOp
 				Type: C.TypeDirect,
 				Options: &option.DirectOutboundOptions{
 					DialerOptions: option.DialerOptions{
-						TCPFastOpen: false,
 
-						TLSFragment: option.TLSFragmentOptions{
-							Enabled: true,
-							Size:    opt.TLSTricks.FragmentSize,
-							Sleep:   opt.TLSTricks.FragmentSleep,
+						AbstractDialerOptions: option.AbstractDialerOptions{
+							TCPFastOpen: false,
+							TLSFragment: option.TLSFragmentOptions{
+								Enabled: true,
+								Size:    opt.TLSTricks.FragmentSize,
+								Sleep:   opt.TLSTricks.FragmentSleep,
+							},
 						},
 					},
 				},
@@ -806,10 +807,12 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 				Action: C.RuleActionTypeRoute,
 				RouteOptions: option.DNSRouteActionOptions{
 					Server:         DNSMultiDirectTag,
-					Strategy:       hopt.DirectDnsDomainStrategy,
-					RewriteTTL:     &DEFAULT_DNS_TTL,
-					DisableCache:   false,
 					BypassIfFailed: false,
+					AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
+						Strategy:     hopt.DirectDnsDomainStrategy,
+						RewriteTTL:   &DEFAULT_DNS_TTL,
+						DisableCache: false,
+					},
 				},
 			},
 		})
@@ -838,7 +841,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 	if hopt.BlockAds {
 		rulesets = append(rulesets, option.RuleSet{
 			Type:   C.RuleSetTypeRemote,
-			Tag:    "geosite-ads",
+			Tag:    badoption.Listable[string]{"geosite-ads"},
 			Format: C.RuleSetFormatBinary,
 			RemoteOptions: option.RemoteRuleSet{
 				URL:            "https://raw.githubusercontent.com/hiddify/hiddify-geo/rule-set/block/geosite-category-ads-all.srs",
@@ -848,7 +851,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 		})
 		rulesets = append(rulesets, option.RuleSet{
 			Type:   C.RuleSetTypeRemote,
-			Tag:    "geosite-malware",
+			Tag:    badoption.Listable[string]{"geosite-malware"},
 			Format: C.RuleSetFormatBinary,
 			RemoteOptions: option.RemoteRuleSet{
 				URL:            "https://raw.githubusercontent.com/hiddify/hiddify-geo/rule-set/block/geosite-malware.srs",
@@ -858,7 +861,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 		})
 		rulesets = append(rulesets, option.RuleSet{
 			Type:   C.RuleSetTypeRemote,
-			Tag:    "geosite-phishing",
+			Tag:    badoption.Listable[string]{"geosite-phishing"},
 			Format: C.RuleSetFormatBinary,
 			RemoteOptions: option.RemoteRuleSet{
 				URL:            "https://raw.githubusercontent.com/hiddify/hiddify-geo/rule-set/block/geosite-phishing.srs",
@@ -868,7 +871,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 		})
 		rulesets = append(rulesets, option.RuleSet{
 			Type:   C.RuleSetTypeRemote,
-			Tag:    "geosite-cryptominers",
+			Tag:    badoption.Listable[string]{"geosite-cryptominers"},
 			Format: C.RuleSetFormatBinary,
 			RemoteOptions: option.RemoteRuleSet{
 				URL:            "https://raw.githubusercontent.com/hiddify/hiddify-geo/rule-set/block/geosite-cryptominers.srs",
@@ -878,7 +881,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 		})
 		rulesets = append(rulesets, option.RuleSet{
 			Type:   C.RuleSetTypeRemote,
-			Tag:    "geoip-phishing",
+			Tag:    badoption.Listable[string]{"geoip-phishing"},
 			Format: C.RuleSetFormatBinary,
 			RemoteOptions: option.RemoteRuleSet{
 				URL:            "https://raw.githubusercontent.com/hiddify/hiddify-geo/rule-set/block/geoip-phishing.srs",
@@ -888,7 +891,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 		})
 		rulesets = append(rulesets, option.RuleSet{
 			Type:   C.RuleSetTypeRemote,
-			Tag:    "geoip-malware",
+			Tag:    badoption.Listable[string]{"geoip-malware"},
 			Format: C.RuleSetFormatBinary,
 			RemoteOptions: option.RemoteRuleSet{
 				URL:            "https://raw.githubusercontent.com/hiddify/hiddify-geo/rule-set/block/geoip-malware.srs",
@@ -940,9 +943,11 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 				Action: C.RuleActionTypeRoute,
 				RouteOptions: option.DNSRouteActionOptions{
 					Server:         DNSMultiDirectTag,
-					Strategy:       hopt.DirectDnsDomainStrategy,
-					RewriteTTL:     &DEFAULT_DNS_TTL,
 					BypassIfFailed: false,
+					AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
+						Strategy:   hopt.DirectDnsDomainStrategy,
+						RewriteTTL: &DEFAULT_DNS_TTL,
+					},
 				},
 			},
 		})
@@ -972,16 +977,18 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 				Action: C.RuleActionTypeRoute,
 				RouteOptions: option.DNSRouteActionOptions{
 					Server:         DNSMultiDirectTag,
-					Strategy:       hopt.DirectDnsDomainStrategy,
-					RewriteTTL:     &DEFAULT_DNS_TTL,
 					BypassIfFailed: false,
+					AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
+						Strategy:   hopt.DirectDnsDomainStrategy,
+						RewriteTTL: &DEFAULT_DNS_TTL,
+					},
 				},
 			},
 		})
 
 		rulesets = append(rulesets, option.RuleSet{
 			Type:   C.RuleSetTypeRemote,
-			Tag:    "geoip-" + hopt.Region,
+			Tag:    badoption.Listable[string]{"geoip-" + hopt.Region},
 			Format: C.RuleSetFormatBinary,
 			RemoteOptions: option.RemoteRuleSet{
 				URL:            "https://raw.githubusercontent.com/hiddify/hiddify-geo/rule-set/country/geoip-" + hopt.Region + ".srs",
@@ -991,7 +998,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 		})
 		rulesets = append(rulesets, option.RuleSet{
 			Type:   C.RuleSetTypeRemote,
-			Tag:    "geosite-" + hopt.Region,
+			Tag:    badoption.Listable[string]{"geosite-" + hopt.Region},
 			Format: C.RuleSetFormatBinary,
 			RemoteOptions: option.RemoteRuleSet{
 				URL:            "https://raw.githubusercontent.com/hiddify/hiddify-geo/rule-set/country/geosite-" + hopt.Region + ".srs",
@@ -1076,10 +1083,12 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 					Action: C.RuleActionTypeRoute,
 					RouteOptions: option.DNSRouteActionOptions{
 						Server:         DNSFakeTag,
-						Strategy:       hopt.RemoteDnsDomainStrategy,
-						RewriteTTL:     &DEFAULT_DNS_TTL,
-						DisableCache:   true,
 						BypassIfFailed: false,
+						AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
+							Strategy:     hopt.RemoteDnsDomainStrategy,
+							RewriteTTL:   &DEFAULT_DNS_TTL,
+							DisableCache: true,
+						},
 					},
 				},
 			})
@@ -1092,9 +1101,11 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 			Action: C.RuleActionTypeRoute,
 			RouteOptions: option.DNSRouteActionOptions{
 				Server:         DNSMultiRemoteTag,
-				Strategy:       hopt.RemoteDnsDomainStrategy,
-				RewriteTTL:     &DEFAULT_DNS_TTL,
 				BypassIfFailed: false,
+				AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
+					Strategy:   hopt.RemoteDnsDomainStrategy,
+					RewriteTTL: &DEFAULT_DNS_TTL,
+				},
 			},
 		},
 	},

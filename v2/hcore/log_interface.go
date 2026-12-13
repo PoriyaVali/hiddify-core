@@ -4,6 +4,7 @@ import (
 	"github.com/hiddify/hiddify-core/v2/service_manager"
 	daemon "github.com/sagernet/sing-box/daemon"
 	"github.com/sagernet/sing-box/log"
+	E "github.com/sagernet/sing/common/exceptions"
 )
 
 var _ log.PlatformWriter = (*LogInterface)(nil)
@@ -27,6 +28,12 @@ func (h *LogInterface) SystemProxyStatus() (*daemon.SystemProxyStatus, error) {
 }
 func (h *LogInterface) SetSystemProxyEnabled(enabled bool) error {
 	return nil
+}
+
+// ConnectSSHAgent is required by daemon.PlatformHandler in sing-box 1.14;
+// the app has no SSH agent.
+func (h *LogInterface) ConnectSSHAgent() (int32, error) {
+	return -1, E.New("ssh agent not supported")
 }
 
 func (h *LogInterface) WriteDebugMessage(message string) {

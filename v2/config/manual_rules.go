@@ -198,14 +198,16 @@ func applyLocalRuleSets(options *option.Options, paths map[string]string) error 
 	}
 	known := make(map[string]bool)
 	for _, rs := range options.Route.RuleSet {
-		known[rs.Tag] = true
+		for _, tag := range rs.Tag {
+			known[tag] = true
+		}
 	}
 	for _, rule := range options.Route.Rules {
 		for _, tag := range rule.DefaultOptions.RuleSet {
 			if known[tag] {
 				continue
 			}
-			rs := option.RuleSet{Tag: tag, Format: C.RuleSetFormatBinary}
+			rs := option.RuleSet{Tag: badoption.Listable[string]{tag}, Format: C.RuleSetFormatBinary}
 			if _, ok := paths[tag]; ok {
 				rs.Type = C.RuleSetTypeLocal
 			} else {
@@ -225,9 +227,18 @@ func applyLocalRuleSets(options *option.Options, paths map[string]string) error 
 	}
 	for i := range options.Route.RuleSet {
 		rs := &options.Route.RuleSet[i]
-		path, found := paths[rs.Tag]
-		if !found && rs.Tag == "geosite-ads" {
-			path, found = paths["geosite-category-ads-all"]
+		// sing-box 1.14 lets one rule-set carry several tags.
+		var path string
+		var found bool
+		for _, tag := range rs.Tag {
+			if path, found = paths[tag]; found {
+				break
+			}
+			if tag == "geosite-ads" {
+				if path, found = paths["geosite-category-ads-all"]; found {
+					break
+				}
+			}
 		}
 		if !found {
 			continue

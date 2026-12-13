@@ -30,7 +30,7 @@ func (h *HiddifyInstance) GetProxyInfo(url_test_history *adapter.URLTestHistory,
 	out.Type = detour.DisplayType()
 	if group, isGroup := detour.(adapter.OutboundGroup); isGroup {
 		out.IsGroup = true
-		gnow := group.Now()
+		gnow := groupNow(group)
 		out.GroupSelectedTag = &gnow
 	}
 	out.TagDisplay = TrimTagName(out.Tag)
@@ -120,7 +120,7 @@ func (h *HiddifyInstance) GetAllProxiesInfo(hismap map[string]*adapter.URLTestHi
 		group.Tag = iGroup.Tag()
 		group.Type = iGroup.Type()
 		_, group.Selectable = iGroup.(*G.Selector)
-		selectedTag := iGroup.Now()
+		selectedTag := groupNow(iGroup)
 		group.Selected = selectedTag
 
 		// outbounds_converted[iGroup.Tag()].GroupSelectedOutbound = &group.Selected

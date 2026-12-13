@@ -81,7 +81,8 @@ func TestFinalLocalRulesetsReplaceGeneratedRemoteAndAlias(t *testing.T) {
 		require.NoError(t, err)
 		found := 0
 		for _, rs := range got.Route.RuleSet {
-			if rs.Tag == "geoip-ir" || rs.Tag == "geosite-ir" || rs.Tag == "geosite-ads" {
+			tag := strings.Join(rs.Tag, ",")
+			if tag == "geoip-ir" || tag == "geosite-ir" || tag == "geosite-ads" {
 				found++
 				require.Equal(t, C.RuleSetTypeLocal, rs.Type)
 				require.Equal(t, file, rs.LocalOptions.Path)

@@ -93,7 +93,7 @@ func makeTunnelConfig(in *TunnelStartRequest) option.Options {
 							},
 						},
 						RuleAction: option.RuleAction{
-							Action: C.RuleActionTypeDirect,
+							Action: C.RuleActionTypeRoute, // 1.14 removed the "direct" action
 							RouteOptions: option.RouteActionOptions{
 								Outbound: "direct-out",
 							},

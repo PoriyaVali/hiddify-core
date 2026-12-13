@@ -12,12 +12,6 @@ type MobilePlatformInterface struct {
 	platform libbox.PlatformInterface
 }
 
-func (h *MobilePlatformInterface) SystemCertificates() libbox.StringIterator {
-	if h.platform == nil {
-		return nil
-	}
-	return h.platform.SystemCertificates()
-}
 func (h *MobilePlatformInterface) LocalDNSTransport() libbox.LocalDNSTransport {
 	if h.platform == nil {
 		return nil
@@ -47,13 +41,6 @@ func (h *MobilePlatformInterface) OpenTun(options libbox.TunOptions) (int32, err
 
 func (h *MobilePlatformInterface) WriteLog(message string) {
 	Log(LogLevel_DEBUG, LogType_CORE, message)
-}
-
-func (h *MobilePlatformInterface) UseProcFS() bool {
-	if h.platform == nil {
-		return false
-	}
-	return h.platform.UseProcFS()
 }
 
 func (h *MobilePlatformInterface) FindConnectionOwner(ipProtocol int32, sourceAddress string, sourcePort int32, destinationAddress string, destinationPort int32) (*libbox.ConnectionOwner, error) {
@@ -117,4 +104,105 @@ func (h *MobilePlatformInterface) SendNotification(notification *libbox.Notifica
 		return nil
 	}
 	return h.platform.SendNotification(notification)
+}
+
+// Methods added to libbox.PlatformInterface in sing-box 1.14. Each delegates
+// to the app's platform and has a safe default when none is set.
+
+func (h *MobilePlatformInterface) UnderAppStore() bool {
+	if h.platform == nil {
+		return false
+	}
+	return h.platform.UnderAppStore()
+}
+
+func (h *MobilePlatformInterface) CancelNotification(identifier string, typeID int32) error {
+	if h.platform == nil {
+		return nil
+	}
+	return h.platform.CancelNotification(identifier, typeID)
+}
+
+func (h *MobilePlatformInterface) StartNeighborMonitor(listener libbox.NeighborUpdateListener) error {
+	if h.platform == nil {
+		return fmt.Errorf("platform is nil")
+	}
+	return h.platform.StartNeighborMonitor(listener)
+}
+
+func (h *MobilePlatformInterface) CloseNeighborMonitor(listener libbox.NeighborUpdateListener) error {
+	if h.platform == nil {
+		return nil
+	}
+	return h.platform.CloseNeighborMonitor(listener)
+}
+
+func (h *MobilePlatformInterface) RegisterMyInterface(name string) {
+	if h.platform == nil {
+		return
+	}
+	h.platform.RegisterMyInterface(name)
+}
+
+func (h *MobilePlatformInterface) UsePlatformShell() bool {
+	if h.platform == nil {
+		return false
+	}
+	return h.platform.UsePlatformShell()
+}
+
+func (h *MobilePlatformInterface) CheckPlatformShell() error {
+	if h.platform == nil {
+		return fmt.Errorf("platform is nil")
+	}
+	return h.platform.CheckPlatformShell()
+}
+
+func (h *MobilePlatformInterface) OpenShellSession(user *libbox.PlatformUser, command string, environ libbox.StringIterator, term string, rows int32, cols int32) (libbox.ShellSession, error) {
+	if h.platform == nil {
+		return nil, fmt.Errorf("platform is nil")
+	}
+	return h.platform.OpenShellSession(user, command, environ, term, rows, cols)
+}
+
+func (h *MobilePlatformInterface) LookupUser(username string) (*libbox.PlatformUser, error) {
+	if h.platform == nil {
+		return nil, fmt.Errorf("platform is nil")
+	}
+	return h.platform.LookupUser(username)
+}
+
+func (h *MobilePlatformInterface) LookupSFTPServer() (string, error) {
+	if h.platform == nil {
+		return "", fmt.Errorf("platform is nil")
+	}
+	return h.platform.LookupSFTPServer()
+}
+
+func (h *MobilePlatformInterface) ReadSystemSSHHostKey() (string, error) {
+	if h.platform == nil {
+		return "", fmt.Errorf("platform is nil")
+	}
+	return h.platform.ReadSystemSSHHostKey()
+}
+
+func (h *MobilePlatformInterface) TailscaleHostname() string {
+	if h.platform == nil {
+		return ""
+	}
+	return h.platform.TailscaleHostname()
+}
+
+func (h *MobilePlatformInterface) UsePlatformBridge() bool {
+	if h.platform == nil {
+		return false
+	}
+	return h.platform.UsePlatformBridge()
+}
+
+func (h *MobilePlatformInterface) CreateBridge(options *libbox.BridgeOptions) (libbox.BridgeSession, error) {
+	if h.platform == nil {
+		return nil, fmt.Errorf("platform is nil")
+	}
+	return h.platform.CreateBridge(options)
 }

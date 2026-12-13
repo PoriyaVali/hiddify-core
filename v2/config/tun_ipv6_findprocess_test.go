@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"encoding/json"
+	singjson "github.com/sagernet/sing/common/json"
 	"net/netip"
 	"testing"
 
@@ -14,7 +15,8 @@ import (
 func processRule(t *testing.T, value string) option.Rule {
 	t.Helper()
 	var rule option.Rule
-	require.NoError(t, json.Unmarshal([]byte(value), &rule))
+	// sing-box 1.14 decodes rules only through its context-aware JSON.
+	require.NoError(t, singjson.UnmarshalContext(context.Background(), []byte(value), &rule))
 	return rule
 }
 
