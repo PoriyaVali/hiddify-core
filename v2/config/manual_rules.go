@@ -115,7 +115,7 @@ func manualRouteRules(h *HiddifyOptions) ([]option.Rule, []option.DefaultDNSRule
 		case Outbound_direct_with_fragment:
 			action.RouteOptions.Outbound = OutboundDirectFragmentTag
 		case Outbound_proxy:
-			action.RouteOptions.Outbound = OutboundMainDetour
+			action.RouteOptions.Outbound = mainDetour(h)
 			server = DNSMultiRemoteTag
 		case Outbound_block:
 			action.Action = C.RuleActionTypeReject

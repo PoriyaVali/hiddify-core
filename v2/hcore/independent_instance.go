@@ -40,6 +40,8 @@ func RunInstance(ctx context.Context, hiddifySettings *config.HiddifyOptions, si
 	if hiddifySettings == nil {
 		hiddifySettings = config.DefaultHiddifyOptions()
 	}
+	own := *hiddifySettings // they may be the ones of the main core
+	hiddifySettings = &own
 	hiddifySettings.EnableClashApi = false
 	hiddifySettings.InboundOptions.MixedPort = getRandomAvailblePort()
 	hiddifySettings.InboundOptions.EnableTun = false
@@ -153,6 +155,9 @@ func (s *HiddifyInstance) PingAverage(url string, count int) (time.Duration, err
 			return -1, fmt.Errorf("ping average failed")
 		}
 
+	}
+	if real_count == 0 {
+		return -1, fmt.Errorf("ping average failed")
 	}
 	return time.Duration(sum / real_count * int(time.Millisecond)), nil
 }

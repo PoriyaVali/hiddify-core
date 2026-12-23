@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/netip"
 	"os"
+	"strings"
 
 	"github.com/bepass-org/warp-plus/warp"
 	C "github.com/sagernet/sing-box/constant"
@@ -31,7 +32,7 @@ type SingboxConfig struct {
 
 func wireGuardToSingbox(wgConfig WarpWireguardConfig, server string, port uint16) (*T.Endpoint, error) {
 	clientID, _ := base64.StdEncoding.DecodeString(wgConfig.ClientID)
-	if len(clientID) < 2 {
+	if len(clientID) < 3 {
 		clientID = []byte{0, 0, 0}
 	}
 
@@ -251,34 +252,15 @@ func patchWarp(base *option.Endpoint, configOpt *HiddifyOptions, final bool, sta
 
 	if final && base.Type == C.TypeWireGuard {
 		if opts, ok := base.Options.(*option.WireGuardEndpointOptions); ok {
-			host := "auto"
 			if len(opts.Peers) == 0 {
 				opts.Peers = append(opts.Peers, T.WireGuardPeer{Address: "auto"})
 			}
-			if opts.Peers[0].Address != "" {
-				host = opts.Peers[0].Address
-			}
-
-			if host == "default" || host == "random" || host == "auto" || host == "auto4" || host == "auto6" || isBlockedDomain(host) {
-				// if base.WireGuardOptions.Detour != "" {
-				// 	base.WireGuardOptions.Server = "162.159.192.1"
-				// } else {
-				// rndDomain := strings.ToLower(generateRandomString(20))
-				// staticIpsDns[rndDomain] = []string{}
-				if host != "auto4" {
-					if host == "auto6" { //|| common.u.CanConnectIPv6() {
-						randomIpPort, _ := warp.RandomWarpEndpoint(false, true)
-						// staticIpsDns[rndDomain] = append(staticIpsDns[rndDomain], randomIpPort.Addr().String())
-						host = randomIpPort.Addr().String()
-					}
+			if host := opts.Peers[0].Address; isAnyWarpServer(host) {
+				server, err := warp.RandomWarpEndpoint(host != "auto6", host == "auto6")
+				if err != nil {
+					return err
 				}
-				if host != "auto6" {
-					randomIpPort, _ := warp.RandomWarpEndpoint(true, false)
-					// staticIpsDns[rndDomain] = append(staticIpsDns[rndDomain], randomIpPort.Addr().String())
-					host = randomIpPort.Addr().String()
-				}
-				opts.Peers[0].Address = host
-				// }
+				opts.Peers[0].Address = server.Addr().String()
 			}
 			if opts.Peers[0].Port == 0 {
 				port := warp.RandomWarpPort()
@@ -298,4 +280,16 @@ func patchWarp(base *option.Endpoint, configOpt *HiddifyOptions, final bool, sta
 		}
 	}
 	return nil
+}
+
+// isAnyWarpServer tells whether finding a WARP server is left to us: by one of
+// the words for it, or because WARP's own name does not lead anywhere. Any
+// other server stays what it is, however hard to resolve its name is: it knows
+// this client's key, and Cloudflare's servers do not.
+func isAnyWarpServer(host string) bool {
+	switch host {
+	case "", "default", "random", "auto", "auto4", "auto6":
+		return true
+	}
+	return strings.HasSuffix(host, ".cloudflareclient.com") && isBlockedDomain(host)
 }

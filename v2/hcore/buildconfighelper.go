@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 
 	"github.com/hiddify/hiddify-core/v2/config"
 	"github.com/hiddify/hiddify-core/v2/db"
@@ -37,7 +38,9 @@ func BuildConfig(ctx context.Context, in *StartRequest) (*option.Options, error)
 
 		// Log(LogLevel_DEBUG, LogType_CORE, "Building config ", string(hcontent))
 		// Log(LogLevel_DEBUG, LogType_CORE, "Building config ")
-		return config.BuildConfig(ctx, static.HiddifyOptions, readOpt)
+		options, err := config.BuildConfig(ctx, static.HiddifyOptions, readOpt)
+		logSkipped(readOpt)
+		return options, err
 	}
 	return config.ReadSingOptions(ctx, readOpt)
 
@@ -47,18 +50,24 @@ func (s *CoreService) Parse(ctx context.Context, in *ParseRequest) (*ParseRespon
 	return Parse(libbox.FromContext(ctx, nil), in)
 }
 
-func Parse(ctx context.Context, in *ParseRequest) (*ParseResponse, error) {
-	defer config.DeferPanicToError("parse", func(err error) {
-		Log(LogLevel_FATAL, LogType_CONFIG, err.Error())
-		StopAndAlert(MessageType_UNEXPECTED_ERROR, err.Error())
-	})
+// logSkipped tells why there are fewer nodes than the user expects.
+func logSkipped(opt *config.ReadOptions) {
+	for _, node := range opt.Skipped {
+		Log(LogLevel_WARNING, LogType_CONFIG, "left out ", node)
+	}
+}
+
+func Parse(ctx context.Context, in *ParseRequest) (response *ParseResponse, err error) {
+	defer recovered("parse", &err)
 
 	path := in.TempPath
 	if path == "" {
 		path = in.ConfigPath
 	}
 
-	config, err := config.ParseConfigBytes(ctx, &config.ReadOptions{Content: in.Content, Path: path}, true, static.HiddifyOptions, false)
+	readOpt := &config.ReadOptions{Content: in.Content, Path: path}
+	config, err := config.ParseConfigBytes(ctx, readOpt, true, static.HiddifyOptions, false)
+	logSkipped(readOpt)
 	if err != nil {
 		return &ParseResponse{
 			ResponseCode: hcommon.ResponseCode_FAILED,
@@ -77,8 +86,8 @@ func Parse(ctx context.Context, in *ParseRequest) (*ParseResponse, error) {
 	return &ParseResponse{
 		ResponseCode: hcommon.ResponseCode_OK,
 		Content:      string(config),
-		Message:      "",
-	}, err
+		Message:      strings.Join(readOpt.Skipped, "\n"),
+	}, nil
 }
 
 func (s *CoreService) ChangeHiddifySettings(ctx context.Context, in *ChangeHiddifySettingsRequest) (*CoreInfoResponse, error) {
@@ -86,7 +95,16 @@ func (s *CoreService) ChangeHiddifySettings(ctx context.Context, in *ChangeHiddi
 }
 
 func ChangeHiddifySettings(in *ChangeHiddifySettingsRequest, insert bool) (*CoreInfoResponse, error) {
-	static.HiddifyOptions = config.DefaultHiddifyOptions()
+	// Settings that cannot be read change nothing. They were stored all the
+	// same, and the core ran with its defaults from then on.
+	options, err := readHiddifySettings(in.HiddifySettingsJson)
+	if err != nil {
+		if static.HiddifyOptions != nil {
+			return nil, err
+		}
+		options = config.DefaultHiddifyOptions()
+	}
+	static.HiddifyOptions = options
 	defer func() {
 		switch static.HiddifyOptions.LogLevel {
 		case "debug":
@@ -107,46 +125,43 @@ func ChangeHiddifySettings(in *ChangeHiddifySettingsRequest, insert bool) (*Core
 		static.debug = static.debug || static.logLevel <= LogLevel_DEBUG
 	}()
 
-	if in.HiddifySettingsJson == "" {
-		return &CoreInfoResponse{}, nil
+	if err != nil {
+		return nil, err
 	}
-	if insert {
+	if insert && in.HiddifySettingsJson != "" {
 		settings := db.GetTable[hcommon.AppSettings]()
 		settings.UpdateInsert(&hcommon.AppSettings{
 			Id:    "HiddifySettingsJson",
 			Value: in.HiddifySettingsJson,
 		})
 	}
+	return &CoreInfoResponse{}, nil
+}
 
-	err := json.Unmarshal([]byte(in.HiddifySettingsJson), static.HiddifyOptions)
-	if err != nil {
+func readHiddifySettings(content string) (*config.HiddifyOptions, error) {
+	options := config.DefaultHiddifyOptions()
+	if content == "" {
+		return options, nil
+	}
+	if err := json.Unmarshal([]byte(content), options); err != nil {
 		return nil, err
 	}
-
-	if static.HiddifyOptions.Warp.WireguardConfigStr != "" {
-		err := json.Unmarshal([]byte(static.HiddifyOptions.Warp.WireguardConfigStr), &static.HiddifyOptions.Warp.WireguardConfig)
-		if err != nil {
-			return nil, err
+	for _, warp := range []*config.WarpOptions{&options.Warp, &options.Warp2} {
+		if warp.WireguardConfigStr != "" {
+			if err := json.Unmarshal([]byte(warp.WireguardConfigStr), &warp.WireguardConfig); err != nil {
+				return nil, err
+			}
 		}
 	}
-	if static.HiddifyOptions.Warp2.WireguardConfigStr != "" {
-		err := json.Unmarshal([]byte(static.HiddifyOptions.Warp2.WireguardConfigStr), &static.HiddifyOptions.Warp2.WireguardConfig)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return &CoreInfoResponse{}, nil
+	return options, nil
 }
 
 func (s *CoreService) GenerateConfig(ctx context.Context, in *GenerateConfigRequest) (*GenerateConfigResponse, error) {
 	return GenerateConfig(libbox.FromContext(ctx, nil), in)
 }
 
-func GenerateConfig(ctx context.Context, in *GenerateConfigRequest) (*GenerateConfigResponse, error) {
-	defer config.DeferPanicToError("generateConfig", func(err error) {
-		Log(LogLevel_FATAL, LogType_CONFIG, err.Error())
-		StopAndAlert(MessageType_UNEXPECTED_ERROR, err.Error())
-	})
+func GenerateConfig(ctx context.Context, in *GenerateConfigRequest) (response *GenerateConfigResponse, err error) {
+	defer recovered("generateConfig", &err)
 	if static.HiddifyOptions == nil {
 		static.HiddifyOptions = config.DefaultHiddifyOptions()
 	}

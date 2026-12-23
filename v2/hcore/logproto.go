@@ -49,7 +49,7 @@ func Log(level LogLevel, typ LogType, message ...any) {
 }
 
 func (s *CoreService) LogListener(req *LogRequest, stream grpc.ServerStreamingServer[LogMessage]) error {
-	logSub := static.logObserver.Subscribe(1)
+	logSub := static.logObserver.Subscribe(1024) // lines come in bursts
 	defer static.logObserver.Unsubscribe(logSub)
 
 	for {

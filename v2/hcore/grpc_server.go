@@ -5,6 +5,7 @@ package hcore
 */
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -15,8 +16,6 @@ import (
 	"net"
 	_ "net/http/pprof"
 	"os"
-	"strconv"
-	"strings"
 	sync "sync"
 	"time"
 
@@ -37,11 +36,8 @@ type CoreService struct {
 	UnimplementedCoreServer
 }
 
-func Setup(params *SetupRequest, platformInterface libbox.PlatformInterface) error {
-	defer config.DeferPanicToError("setup", func(err error) {
-		Log(LogLevel_FATAL, LogType_CORE, err.Error())
-		<-time.After(5 * time.Second)
-	})
+func Setup(params *SetupRequest, platformInterface libbox.PlatformInterface) (err error) {
+	defer recovered("setup", &err)
 	if params.Debug {
 		go func() {
 			http.ListenAndServe("localhost:6060", nil)
@@ -173,28 +169,14 @@ var (
 
 // StartGrpcServerByMode starts a gRPC server on the specified address with mTLS.
 func StartGrpcServerByMode(listenAddressG string, mode SetupMode) (*grpc.Server, error) {
-	// Validate the listen address
-	if !strings.Contains(listenAddressG, ":") {
-		return nil, fmt.Errorf("invalid listen address (no port): %s", listenAddressG)
-	}
-	// Convert the port from string to uint16
-	portStr := strings.Split(listenAddressG, ":")[1]
-	port, err := strconv.ParseUint(portStr, 10, 16)
-	if err != nil {
-		return nil, fmt.Errorf("failed to convert port %s to uint16: %v", portStr, err)
-	}
-	if hutils.IsPortInUse(uint16(port)) {
-		return nil, fmt.Errorf("port %s is already in use", portStr)
-	}
-	// Fetch the server private key and public key from the database
-	if _, exists := grpcServer[mode]; exists {
+	if server := grpcServer[mode]; server != nil {
 		Log(LogLevel_WARNING, LogType_CORE, "grpcServer already started")
-		return grpcServer[mode], nil
+		return server, nil
 	}
 
-	if mode == SetupMode_GRPC_BACKGROUND_INSECURE || mode == SetupMode_GRPC_NORMAL_INSECURE {
-		grpcServer[mode] = grpc.NewServer()
-	} else {
+	options := []grpc.ServerOption{grpc.UnaryInterceptor(recoverUnary), grpc.StreamInterceptor(recoverStream)}
+	if mode != SetupMode_GRPC_BACKGROUND_INSECURE && mode != SetupMode_GRPC_NORMAL_INSECURE {
+		// Fetch the server private key and public key from the database
 		table := db.GetTable[hcommon.AppSettings]()
 		Log(LogLevel_DEBUG, LogType_CORE, table)
 		grpcServerPrivateKey, err := table.Get("grpc_server_private_key")
@@ -232,19 +214,21 @@ func StartGrpcServerByMode(listenAddressG string, mode SetupMode) (*grpc.Server,
 			ClientCAs:    caCertPool,                     // Client CAs to verify client certificates
 		}
 
-		// Create a new gRPC server with TLS credentials
-		creds := credentials.NewTLS(tlsConfig)
-		grpcServer[mode] = grpc.NewServer(grpc.Creds(creds))
+		options = append(options, grpc.Creds(credentials.NewTLS(tlsConfig)))
 	}
+	server := grpc.NewServer(options...)
 	// Register your gRPC service here
-	RegisterCoreServer(grpcServer[mode], &CoreService{})
-	hello.RegisterHelloServer(grpcServer[mode], &hello.HelloService{})
+	RegisterCoreServer(server, &CoreService{})
+	hello.RegisterHelloServer(server, &hello.HelloService{})
 	// Listen on the provided address
 	lis, err := net.Listen("tcp", listenAddressG)
 	if err != nil {
 		Log(LogLevel_ERROR, LogType_CORE, fmt.Sprintf("failed to listen on %s: %v\n", listenAddressG, err))
 		return nil, err
 	}
+	// Not before it listens: a server that is in here counts as started, and
+	// the app would never get another one.
+	grpcServer[mode] = server
 	Log(LogLevel_DEBUG, LogType_CORE, fmt.Sprintf("grpcServer started on %s\n", listenAddressG))
 	log.Info("Server listening on %s", listenAddressG)
 
@@ -254,17 +238,31 @@ func StartGrpcServerByMode(listenAddressG string, mode SetupMode) (*grpc.Server,
 			Log(LogLevel_FATAL, LogType_CORE, err.Error())
 			<-time.After(5 * time.Second)
 		})
-		if err := grpcServer[mode].Serve(lis); err != nil {
+		if err := server.Serve(lis); err != nil {
 			Log(LogLevel_DEBUG, LogType_CORE, fmt.Sprintf("failed to serve: %v\n", err))
 		}
 		Log(LogLevel_DEBUG, LogType_CORE, "Server stopped")
 	}()
 
-	return grpcServer[mode], nil
+	return server, nil
 }
 
-// GetGrpcServerPublicKey returns the gRPC server's public key.
+func recoverUnary(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (response any, err error) {
+	defer recovered(info.FullMethod, &err)
+	return handler(ctx, request)
+}
+
+func recoverStream(service any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) (err error) {
+	defer recovered(info.FullMethod, &err)
+	return handler(service, stream)
+}
+
+// GetGrpcServerPublicKey returns the gRPC server's public key, or nothing if no
+// server uses one.
 func GetGrpcServerPublicKey() []byte {
+	if certpair == nil {
+		return nil
+	}
 	return certpair.Certificate
 }
 

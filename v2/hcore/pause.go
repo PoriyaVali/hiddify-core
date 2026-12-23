@@ -5,6 +5,7 @@ import (
 	"time"
 
 	hcommon "github.com/hiddify/hiddify-core/v2/hcommon"
+	"github.com/sagernet/sing-box/common/monitoring"
 	C "github.com/sagernet/sing-box/constant"
 )
 
@@ -44,6 +45,9 @@ func Wake() {
 			manager.DeviceWake()
 			// }
 		}
+		// Android only tells when it wakes up. The pause manager does nothing
+		// then, because it was not told to pause.
+		monitoring.Get(box.Context()).Refresh()
 	}
 
 }

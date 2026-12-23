@@ -18,6 +18,7 @@ type HiddifyInstance struct {
 	CoreLogFactory            log.Factory
 	coreInfoObserver          *monitoring.Broadcaster[*CoreInfoResponse]
 	CoreState                 CoreStates
+	stateAccess               sync.Mutex // CoreState, and the order in which the app hears of it
 	logObserver               *monitoring.Broadcaster[*LogMessage]
 	systemInfoObserver        *monitoring.Broadcaster[*SystemInfo]
 	outboundsInfoObserver     *monitoring.Broadcaster[*OutboundGroupList]

@@ -45,7 +45,7 @@ func TestManualRulesPreserveOrderConstraintsAndDNS(t *testing.T) {
 	require.Len(t, routes, 2)
 	require.Len(t, dnsRules, 1, "constrained connection rules must not become unconditional DNS rules")
 	raw := routes[0].DefaultOptions
-	require.Equal(t, OutboundMainDetour, raw.RouteOptions.Outbound)
+	require.Equal(t, OutboundSelectTag, raw.RouteOptions.Outbound)
 	require.Equal(t, []string{"tcp"}, []string(raw.Network))
 	require.Equal(t, []string{"tls"}, []string(raw.Protocol))
 	require.Equal(t, []uint16{443}, []uint16(raw.Port))
