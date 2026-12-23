@@ -44,6 +44,8 @@ func (h *LogInterface) WriteMessage(level log.Level, message string) {
 }
 func convertLogLevel(level log.Level) LogLevel {
 	switch level {
+	case log.LevelTrace:
+		return LogLevel_TRACE
 	case log.LevelDebug:
 		return LogLevel_DEBUG
 	case log.LevelInfo:
@@ -52,10 +54,10 @@ func convertLogLevel(level log.Level) LogLevel {
 		return LogLevel_WARNING
 	case log.LevelError:
 		return LogLevel_ERROR
-	case log.LevelFatal:
+	case log.LevelFatal, log.LevelPanic:
 		return LogLevel_FATAL
 	}
-	return LogLevel(log.LevelDebug)
+	return LogLevel_DEBUG
 }
 
 // 	router          adapter.Router

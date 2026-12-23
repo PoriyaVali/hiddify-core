@@ -26,8 +26,6 @@ var DnsRemoteTags = []string{
 	DNSTricksDirectTag,
 }
 
-var DEFAULT_DNS_TTL = uint32(60 * 60 * 24)
-
 func getDnsAddress(d string) string {
 	if !strings.Contains(d, "://") {
 		return "udp://" + d
@@ -46,11 +44,11 @@ func setDns(options *option.Options, opt *HiddifyOptions, staticIps *map[string]
 	// 	remoteAddr = strings.Replace(remoteAddr, "udp://", "tcp://", 1)
 	// }
 
-	remote_dns, err := getDNSServerOptions(DNSRemoteTag, remoteAddr, DNSDirectTag, OutboundMainDetour)
+	remote_dns, err := getDNSServerOptions(DNSRemoteTag, remoteAddr, DNSDirectTag, mainDetour(opt))
 	if err != nil {
 		return err
 	}
-	remote_dns_fallback, err := getDNSServerOptions(DNSRemoteTagFallback, fallbackAddr, DNSDirectTag, OutboundMainDetour)
+	remote_dns_fallback, err := getDNSServerOptions(DNSRemoteTagFallback, fallbackAddr, DNSDirectTag, mainDetour(opt))
 	if err != nil {
 		return err
 	}
@@ -99,7 +97,10 @@ func setDns(options *option.Options, opt *HiddifyOptions, staticIps *map[string]
 		RawDNSOptions: option.RawDNSOptions{
 			DNSClientOptions: option.DNSClientOptions{
 				IndependentCache: opt.IndependentDNSCache && !C.IsIos,
-				DisableExpire:    true,
+				// Nobody waits for an answer the core has had before, and yet it
+				// follows a node that moves: an old answer is given once more
+				// while the core asks for a new one.
+				Optimistic: &option.OptimisticDNSOptions{Enabled: true},
 			},
 			Final: DNSMultiRemoteTag,
 
@@ -237,8 +238,7 @@ func addForceDirect(options *option.Options, hopt *HiddifyOptions) ([]option.Def
 					Server:         DNSRemoteNoWarpTag,
 					BypassIfFailed: false,
 					AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
-						Strategy:   hopt.DirectDnsDomainStrategy,
-						RewriteTTL: &DEFAULT_DNS_TTL,
+						Strategy: hopt.DirectDnsDomainStrategy,
 					},
 				},
 			},
@@ -270,8 +270,7 @@ func addForceDirect(options *option.Options, hopt *HiddifyOptions) ([]option.Def
 						Server:         DNSMultiDirectTag,
 						BypassIfFailed: false,
 						AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
-							Strategy:   hopt.DirectDnsDomainStrategy,
-							RewriteTTL: &DEFAULT_DNS_TTL,
+							Strategy: hopt.DirectDnsDomainStrategy,
 						},
 					},
 				},

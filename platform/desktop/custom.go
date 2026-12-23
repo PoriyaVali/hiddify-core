@@ -62,6 +62,8 @@ func cleanup() {
 	// C.cleanup_signals()
 }
 
+// emptyOrErrorC returns a string that belongs to the caller, who frees it with
+// freeString. An error used to be freed here, before the caller could read it.
 func emptyOrErrorC(err error) *C.char {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -70,9 +72,7 @@ func emptyOrErrorC(err error) *C.char {
 		return C.CString("")
 	}
 	log.Error(err.Error())
-	str := C.CString(err.Error())
-	defer C.free(unsafe.Pointer(str))
-	return str
+	return C.CString(err.Error())
 }
 
 //export setup

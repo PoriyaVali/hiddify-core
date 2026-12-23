@@ -53,16 +53,21 @@ const (
 	InboundDirectTag = "dns-in"
 )
 
+// OutboundWARPConfigDetour is how WARP nodes reach Cloudflare to register.
+const OutboundWARPConfigDetour = OutboundDirectFragmentTag
+
 var (
-	OutboundMainDetour       = OutboundSelectTag
-	OutboundWARPConfigDetour = OutboundDirectFragmentTag
-	PredefinedOutboundTags   = []string{OutboundDirectTag, OutboundBypassTag, OutboundSelectTag, OutboundURLTestTag, OutboundDNSTag, OutboundDirectFragmentTag, WARPConfigTag}
+	PredefinedOutboundTags = []string{OutboundDirectTag, OutboundBypassTag, OutboundSelectTag, OutboundURLTestTag, OutboundRoundRobinTag, OutboundDNSTag, OutboundDirectFragmentTag, WARPConfigTag}
 )
 
 // TODO include selectors
 func BuildConfig(ctx context.Context, hopts *HiddifyOptions, inputOpt *ReadOptions) (*option.Options, error) {
+	// What the build finds out belongs to this build. Which test addresses can
+	// be resolved, for one, is another matter once the network is back.
+	own := *hopts
+	hopts = &own
 
-	input, err := ReadSingOptions(ctx, inputOpt)
+	input, err := readProfile(ctx, hopts, inputOpt)
 	if err != nil {
 		return nil, err
 	}
@@ -77,13 +82,13 @@ func BuildConfig(ctx context.Context, hopts *HiddifyOptions, inputOpt *ReadOptio
 	setExperimental(&options, hopts)
 
 	setLog(&options, hopts)
-	setInbound(&options, hopts)
 	staticIPs := make(map[string][]string)
 	// staticIPs["api.cloudflareclient.com"] = []string{"104.16.192.82", "2606:4700::6810:1854", getRandomWarpIP()}
 	// setNTP(&options)
 	if err := setOutbounds(&options, input, hopts, &staticIPs); err != nil {
 		return nil, err
 	}
+	setInbound(&options, hopts) // WARP changes the MTU
 	if err := setDns(&options, hopts, &staticIPs); err != nil {
 		return nil, err
 	}
@@ -134,19 +139,21 @@ func getHostnameIfNotIP(inp string) (string, error) {
 	return "", fmt.Errorf("not a hostname: %s", inp)
 }
 
+// mainDetour is where the traffic goes that is meant for the proxy.
+func mainDetour(opt *HiddifyOptions) string {
+	if opt.Warp.EnableWarp {
+		return WARPConfigTag
+	}
+	return OutboundSelectTag
+}
+
 func setOutbounds(options *option.Options, input *option.Options, opt *HiddifyOptions, staticIPs *map[string][]string) error {
 	var outbounds []option.Outbound
 	var endpoints []option.Endpoint
 	var tags []string
-	// OutboundMainProxyTag = OutboundSelectTag
-	// inbound==warp over proxies
-	// outbound==proxies over warp
-	OutboundMainDetour = OutboundSelectTag
-	OutboundWARPConfigDetour = OutboundDirectFragmentTag
 	hasPsiphon := false
 	for _, out := range input.Outbounds {
-
-		if contains(PredefinedOutboundTags, out.Tag) {
+		if !isNode(&out) {
 			continue
 		}
 		outbound, err := patchOutbound(out, *opt, staticIPs)
@@ -155,31 +162,17 @@ func setOutbounds(options *option.Options, input *option.Options, opt *HiddifyOp
 		}
 		out = *outbound
 
-		switch out.Type {
-		case C.TypeBlock, C.TypeDNS:
-			continue
-		case C.TypeSelector, C.TypeURLTest:
-			continue
-		case C.TypeCustom:
-			continue
-		default:
-
-			if contains([]string{"direct", "bypass", "block"}, out.Tag) {
+		if out.Type == C.TypePsiphon {
+			if hasPsiphon {
 				continue
 			}
-			if out.Type == C.TypePsiphon {
-				if hasPsiphon {
-					continue
-				}
-				hasPsiphon = true
-			}
-			if !strings.Contains(out.Tag, "§hide§") {
-				tags = append(tags, out.Tag)
-			}
-			// OutboundWARPConfigDetour = OutboundSelectTag
-			out = *patchHiddifyWarpFromConfig(&out, *opt)
-			outbounds = append(outbounds, out)
+			hasPsiphon = true
 		}
+		if !strings.Contains(out.Tag, "§hide§") {
+			tags = append(tags, out.Tag)
+		}
+		out = *patchHiddifyWarpFromConfig(&out, *opt)
+		outbounds = append(outbounds, out)
 	}
 
 	if opt.Warp.EnableWarp {
@@ -207,7 +200,6 @@ func setOutbounds(options *option.Options, input *option.Options, opt *HiddifyOp
 
 		}
 
-		OutboundMainDetour = WARPConfigTag
 		// patchWarp(out, opt, true, nil)
 		out, err = patchEndpoint(out, *opt, staticIPs)
 		if err != nil {
@@ -216,9 +208,6 @@ func setOutbounds(options *option.Options, input *option.Options, opt *HiddifyOp
 		endpoints = append(endpoints, *out)
 	}
 	for _, end := range input.Endpoints {
-		if contains(PredefinedOutboundTags, end.Tag) {
-			continue
-		}
 		if opt.Warp.EnableWarp {
 			if end.Type == C.TypeWARP {
 				if opts, ok := end.Options.(*option.WireGuardWARPEndpointOptions); ok {
@@ -253,11 +242,8 @@ func setOutbounds(options *option.Options, input *option.Options, opt *HiddifyOp
 
 		endpoints = append(endpoints, *out)
 	}
-	if len(opt.ConnectionTestUrls) == 0 {
-		opt.ConnectionTestUrls = []string{opt.ConnectionTestUrl, "https://www.google.com/generate_204", "http://captive.apple.com/generate_204", "https://cp.cloudflare.com"}
-		if isBlockedConnectionTestUrl(opt.ConnectionTestUrl) {
-			opt.ConnectionTestUrls = []string{opt.ConnectionTestUrl}
-		}
+	if len(tags) == 0 {
+		return fmt.Errorf("the profile has no usable node")
 	}
 	// urlTest := option.Outbound{
 	// 	Type: C.TypeURLTest,
@@ -284,7 +270,7 @@ func setOutbounds(options *option.Options, input *option.Options, opt *HiddifyOp
 			// URLs:      opt.ConnectionTestUrls,
 			// Interval:  badoption.Duration(opt.URLTestInterval.Duration()),
 			// IdleTimeout: badoption.Duration(opt.URLTestIdleTimeout.Duration()),
-			Tolerance: 1,
+			Tolerance: 50, // ms; nodes this close to each other are equally good
 			// IdleTimeout:               badoption.Duration(opt.URLTestInterval.Duration().Nanoseconds() * 3),
 			InterruptExistConnections: true,
 		},
@@ -301,22 +287,15 @@ func setOutbounds(options *option.Options, input *option.Options, opt *HiddifyOp
 			// URLs:      opt.ConnectionTestUrls,
 			// Interval:  badoption.Duration(opt.URLTestInterval.Duration()),
 			// IdleTimeout: badoption.Duration(opt.URLTestIdleTimeout.Duration()),
-			Tolerance: 1,
+			Tolerance: 50, // ms; nodes this close to each other are equally good
 			// IdleTimeout:               badoption.Duration(opt.URLTestInterval.Duration().Nanoseconds() * 3),
 			InterruptExistConnections: true,
 		},
 	}
 	defaultSelect := tags[0]
-
-	for _, tag := range tags {
-		if strings.Contains(tag, "§default§") {
-			defaultSelect = "§default§"
-		}
-	}
-
 	selectorTags := tags
 	if len(tags) > 1 {
-		if OutboundMainDetour == WARPConfigTag {
+		if opt.Warp.EnableWarp {
 			outbounds = append([]option.Outbound{urlTest}, outbounds...)
 			selectorTags = append([]string{urlTest.Tag}, selectorTags...)
 			defaultSelect = urlTest.Tag
@@ -375,7 +354,7 @@ func isBlockedConnectionTestUrl(d string) bool {
 	if err != nil {
 		return false
 	}
-	return isBlockedDomain(u.Host)
+	return isBlockedDomain(u.Hostname())
 }
 
 func contains(slice []string, item string) bool {
@@ -735,7 +714,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 			RuleAction: option.RuleAction{
 				Action: C.RuleActionTypeRoute,
 				RouteOptions: option.RouteActionOptions{
-					Outbound: OutboundMainDetour,
+					Outbound: mainDetour(hopt),
 				},
 			},
 		},
@@ -810,7 +789,6 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 					BypassIfFailed: false,
 					AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
 						Strategy:     hopt.DirectDnsDomainStrategy,
-						RewriteTTL:   &DEFAULT_DNS_TTL,
 						DisableCache: false,
 					},
 				},
@@ -945,8 +923,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 					Server:         DNSMultiDirectTag,
 					BypassIfFailed: false,
 					AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
-						Strategy:   hopt.DirectDnsDomainStrategy,
-						RewriteTTL: &DEFAULT_DNS_TTL,
+						Strategy: hopt.DirectDnsDomainStrategy,
 					},
 				},
 			},
@@ -979,8 +956,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 					Server:         DNSMultiDirectTag,
 					BypassIfFailed: false,
 					AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
-						Strategy:   hopt.DirectDnsDomainStrategy,
-						RewriteTTL: &DEFAULT_DNS_TTL,
+						Strategy: hopt.DirectDnsDomainStrategy,
 					},
 				},
 			},
@@ -1043,7 +1019,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 	}
 	options.Route = &option.RouteOptions{
 		Rules:               routeRules,
-		Final:               OutboundMainDetour,
+		Final:               mainDetour(hopt),
 		AutoDetectInterface: (!C.IsAndroid && !C.IsIos) && (hopt.EnableTun || hopt.EnableTunService),
 		DefaultDomainResolver: &option.DomainResolveOptions{
 			Server:   DNSMultiDirectTag,
@@ -1086,7 +1062,6 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 						BypassIfFailed: false,
 						AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
 							Strategy:     hopt.RemoteDnsDomainStrategy,
-							RewriteTTL:   &DEFAULT_DNS_TTL,
 							DisableCache: true,
 						},
 					},
@@ -1103,8 +1078,7 @@ func setRoutingOptions(options *option.Options, hopt *HiddifyOptions) error {
 				Server:         DNSMultiRemoteTag,
 				BypassIfFailed: false,
 				AbstractDNSRouteActionOptions: option.AbstractDNSRouteActionOptions{
-					Strategy:   hopt.RemoteDnsDomainStrategy,
-					RewriteTTL: &DEFAULT_DNS_TTL,
+					Strategy: hopt.RemoteDnsDomainStrategy,
 				},
 			},
 		},
@@ -1225,18 +1199,18 @@ func getIPs(domains ...string) []string {
 	for ip := range resChan {
 		res = append(res, ip)
 	}
+	ipMapsMutex.Lock()
+	defer ipMapsMutex.Unlock()
 	if len(res) == 0 && ipMaps[domains[0]] != nil {
 		return ipMaps[domains[0]]
 	}
-	ipMapsMutex.Lock()
 	ipMaps[domains[0]] = res
-	ipMapsMutex.Unlock()
 
 	return res
 }
 
 func isBlockedDomain(domain string) bool {
-	if strings.HasPrefix("full:", domain) {
+	if domain == "" {
 		return false
 	}
 	if strings.Contains(domain, "instagram") || strings.Contains(domain, "facebook") || strings.Contains(domain, "telegram") || strings.Contains(domain, "t.me") {

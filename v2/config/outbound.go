@@ -110,11 +110,6 @@ func patchOutboundFragment(base option.Outbound, configOpt HiddifyOptions) optio
 }
 
 func isOutboundReality(base option.Outbound) bool {
-	// this function checks reality status ONLY FOR VLESS.
-	// Some other protocols can also use reality, but it's discouraged as stated in the reality document
-	if base.Type != C.TypeVLESS {
-		return false
-	}
 	var tls *option.OutboundTLSOptions
 	if tlsopt, ok := base.Options.(option.OutboundTLSOptionsWrapper); ok {
 		tls = tlsopt.TakeOutboundTLSOptions()

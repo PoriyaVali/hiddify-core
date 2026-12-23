@@ -1,5 +1,88 @@
 # Native-core handoff
 
+## 2026-12-23 - Claude (cloud session) - profile reader, service and node fixes (BRANCH, NOT RELEASED)
+
+Owner asked for work on the cores the apps use, not on the app. This branch
+(claude/zealous-bell-5p6dzk, from 3458581) holds the hiddify-core part and moves
+both submodules to branches of the same name. Nothing is merged, tagged or
+released; the app still builds 4.2.0.
+
+Standing rule from the owner: never rename the groups `select`, `lowest` and
+`balance`; the app depends on them. TestGroupNamesTheAppDependsOn fails if
+somebody does.
+
+Files: v2/config (nodes.go new; parser.go, config.go, builder.go, dns.go,
+warp.go, outbound.go, manual_rules.go, hiddify_option.go; config.json.template
+gone), v2/hcore (buildconfighelper.go, commands.go, coreinfo.go, custom.go,
+grpc_server.go, independent_instance.go, log_interface.go, logproto.go,
+pause.go, proxy_info.go, setup.go, static_data.go), platform/desktop/custom.go,
+tests (v2/config/parser_test.go, v2/config/dns_test.go, v2/hcore/service_test.go)
+and the two submodule pointers.
+
+Reading a profile:
+- A node the core cannot use is left out, and the log and the message of Parse
+  say which and why. It used to take the whole profile with it: one unknown
+  field, one short WireGuard key, a name used twice, a `detour` or
+  `domain_resolver` that leads nowhere.
+- Clash YAML profiles and profiles with a WARP node can be imported; neither
+  could be ("dns outbound is deprecated", "unknown endpoint").
+- A build works on its own copy of the settings, and two builds can run at the
+  same time (the app tests a profile while it connects with another).
+
+DNS: answers expire. `disable_expire` and a lifetime of one day kept the first
+answer, a failure included, until the core restarted, so a node that moved to
+another address stayed dead. Expired answers are still served while the new one
+is fetched (`optimistic`).
+
+Groups: a tolerance of 50 ms instead of 1; "lowest" changed nodes with nearly
+every test.
+
+Service:
+- A failed start is reported once, with its reason; the app got a second,
+  empty one. Nothing can reorder the states any more, and a late listener
+  cannot miss the last one.
+- A panic in a call fails that call and leaves the tunnel up.
+- A server that could not listen can be started again.
+- Settings that cannot be read change nothing and are not stored.
+- After a wake-up the nodes that failed are tested again.
+- The desktop library returned the text of an error after freeing it: 0 of 200
+  were readable, now 200 of 200. The caller frees every string with freeString.
+  core_interface_desktop.dart works around the old behaviour with
+  `setupResultIsCallerOwned(result) => result.isEmpty`; with this core it has to
+  be `true` for every result, or a few bytes leak with each error.
+
+hiddify-sing-box, 0d43820..a1b3e99e: adaptive Mirage leaves a silent or refused
+shape within the dial; xhttp client (HTTP version, lost uploads, leaks);
+automatic groups leave a dead node within the dial and cut no healthy
+connection; placeholders for refused nodes; WireGuard keys checked early; WARP
+registers in the background; unanswered UDP DNS queries are repeated; the core
+starts without a rule set that cannot be downloaded. Each commit says what was
+wrong and has tests.
+
+ray2sing, a87bc69..08f17c2: links that converted to nodes that could not work.
+
+Validation (Linux container, go1.26.12, the release tags):
+- `go test -race` on every hiddify-core package with tests: exit 0, no race.
+- The new tests against the code as shipped (3458581 with its submodules): 18 of
+  the 22 in v2/config fail, one of them only with the race detector. The other
+  four guard what worked already: the group names, the API secret, nodes behind
+  ByeDPI, Base64 that starts with a digit. In v2/hcore all fail except the one
+  of the panic interceptor, which has no counterpart there.
+- `go test -race` on every hiddify-sing-box package with tests: 31 pass, no race.
+  common/tlsspoof fails, in its IPv6 cases only: this container has no IPv6.
+- Builds: Windows amd64 c-shared library (mingw), ./platform/mobile and libbox
+  for android/arm64 and android/arm (NDK r28c), ./cmd/main for linux/amd64 and
+  android/arm64.
+- End to end over gRPC as the app does it, with the app's settings, its rule
+  sets and the panel's template: seven kinds of node (Shadowsocks, Trojan, VLESS
+  over WebSocket, xhttp and REALITY, Hysteria2, TUIC), as JSON, links and Base64.
+  Page, upload, every group, selecting every node, stop: 0 failures. The shipped
+  core has 5 there: nodes from TUIC links do not work, and only 3 or 4 of the 7
+  nodes from links get a test result.
+
+NOT done: gomobile bind, any run on a phone, on real Windows or behind a
+carrier in Iran. The live WinINET smoke test is still pending.
+
 ## 2026-10-16 - Codex - Doctor Mobile 2.2.3 integration validation (IN PROGRESS, NOT RELEASED)
 
 Codex re-review found P2 PRRT_kwDOTsK8I86tV3DR: go.sum included only

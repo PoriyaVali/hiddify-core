@@ -55,7 +55,9 @@ func (h *HiddifyInstance) readStatus(prev *SystemInfo) *SystemInfo {
 			// }
 		}
 
-		if prev == nil || prev.CurrentProfile == "" || message.UplinkTotal < 1000000 {
+		// It cannot change while the core runs, and reading it means opening the
+		// database.
+		if prev == nil || prev.CurrentProfile == "" {
 			settings := db.GetTable[hcommon.AppSettings]()
 			lastName, err := settings.Get("lastStartRequestName")
 			if err == nil {

@@ -13,22 +13,29 @@ func SetCoreStatus(state CoreStates, msgType MessageType, message string) *CoreI
 		msg = fmt.Sprintf("%s: %s", state.String(), message)
 	}
 	Log(LogLevel_INFO, LogType_CORE, msg)
-	static.CoreState = state
 	info := CoreInfoResponse{
 		CoreState:   state,
 		MessageType: msgType,
 		Message:     message,
 	}
+	static.stateAccess.Lock()
+	defer static.stateAccess.Unlock()
+	static.CoreState = state
 	static.coreInfoObserver.Publish(&info)
 
 	return &info
 }
 
 func (s *CoreService) CoreInfoListener(req *hcommon.Empty, stream grpc.ServerStreamingServer[CoreInfoResponse]) error {
-	coreSub := static.coreInfoObserver.Subscribe(1)
+	// What does not fit is dropped, the newest first, and that is the one the
+	// app must know: with room for one state it could miss that the core
+	// stopped. There are never this many at a time.
+	static.stateAccess.Lock()
+	coreSub, state := static.coreInfoObserver.Subscribe(64), static.CoreState
+	static.stateAccess.Unlock()
 	defer static.coreInfoObserver.Unsubscribe(coreSub)
 	stream.Send(&CoreInfoResponse{
-		CoreState:   static.CoreState,
+		CoreState:   state,
 		MessageType: MessageType_EMPTY,
 		Message:     "",
 	})
