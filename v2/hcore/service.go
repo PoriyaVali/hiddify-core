@@ -17,6 +17,7 @@ func NewService(ctx context.Context, options option.Options) (*daemon.StartedSer
 
 	// ctx = filemanager.WithDefault(ctx, sWorkingPath, sTempPath, sUserID, sGroupID)
 	logInterface := LogInterface{}
+	keeper := newLogKeeper(ctx, options.Log)
 	bopts := daemon.ServiceOptions{
 		Context:     ctx,
 		Debug:       static.debug,
@@ -25,6 +26,7 @@ func NewService(ctx context.Context, options option.Options) (*daemon.StartedSer
 		Handler: &logInterface,
 		ExtraServices: []adapter.LifecycleService{
 			&hiddifyMainServiceManager{},
+			keeper,
 		},
 	}
 	err := libbox.CheckConfigOptions(&options)
@@ -39,7 +41,9 @@ func NewService(ctx context.Context, options option.Options) (*daemon.StartedSer
 	// 	}
 	// }
 
+	keeper.begin(logLimit, logPause)
 	if err := instance.StartOrReloadServiceOptions(options); err != nil {
+		keeper.end()
 		return nil, err
 	}
 

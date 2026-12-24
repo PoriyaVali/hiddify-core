@@ -1,5 +1,35 @@
 # Native-core handoff
 
+## 2026-12-24 - Claude (cloud session) - a log that never ended (BRANCH, NOT RELEASED)
+
+The owner started sing-box 1.14.9 of the app's 2.4.7 build on a phone with the
+log level at "debug": the core did not start, the phone crawled, the log grew
+without end, no other core could be started, and after a restart of the phone
+the app stayed at its logo.
+
+- Cause. sing-box 1.14.9 makes its own logger the standard one
+  (daemon/instance.go, `log.SetStdLogger`) and hands every line to the platform's
+  log writer. In debug mode that is our LogInterface, whose WriteMessage went
+  through Log(), which writes to the standard logger: the same line again, with
+  the last one inside, for ever. Measured: 600 MB/s into box.log and 1 GB/s of
+  memory, from the first line, so `Start` never came back; `Stop` and a `Setup`
+  in the same process then wait for its lock. It takes `static.debug` (the app's
+  debug mode, or the level debug or trace) and that level; "warn", the default,
+  never did it. 4.1.10 (sing-box 1.13.21-dm4, the released 2.4.6) has no
+  SetStdLogger there and passes the same trial with a log of 1.4 KB.
+- v2/hcore/log_interface.go, logproto.go: a line of sing-box goes to the app
+  only (`publishLog`), and one that Log itself has given to sing-box is not told
+  twice (`isOwnLine`). hiddify-sing-box is unchanged.
+- v2/hcore/log_keeper.go (new), service.go: box.log is emptied when it passes
+  4 MB, looked at every 5 s from before the start to the end of a session. There
+  was no limit at all on Windows and the router.
+- Tests in v2/hcore/service_test.go: each line once in the file and once in the
+  app at every level, a second Setup beside a debug session, the limit. Without
+  the fix the first one runs out of memory.
+- Validation: go test of v2, extension and platform, go vet of v2/hcore; the
+  package compiles for windows/amd64 and android/arm64. Not tried on a phone or
+  a Windows PC.
+
 ## 2026-12-23 - Claude (cloud session) - profile reader, service and node fixes (BRANCH, NOT RELEASED)
 
 Owner asked for work on the cores the apps use, not on the app. This branch

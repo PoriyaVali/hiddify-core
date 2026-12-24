@@ -19,6 +19,7 @@ import (
 	"github.com/hiddify/hiddify-core/v2/config"
 	"github.com/hiddify/hiddify-core/v2/db"
 	hcommon "github.com/hiddify/hiddify-core/v2/hcommon"
+	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/monitoring"
 	"github.com/sagernet/sing-box/experimental/libbox"
 	"github.com/sagernet/sing-box/log"
@@ -376,4 +377,129 @@ func TestPingWithoutAnAnswer(t *testing.T) {
 		_, err := instance.PingAverage("http://127.0.0.1:1", count)
 		require.Error(t, err)
 	}
+}
+
+// With the log level at "debug" each line of sing-box went to the app and from
+// there back into the log of sing-box, as a new line, for ever. The core never
+// got past its start, and took the memory and the disk of the phone with it.
+func TestALogLineIsWrittenOnce(t *testing.T) {
+	for _, level := range []string{"trace", "debug", "info", "warn"} {
+		t.Run(level, func(t *testing.T) {
+			freshCore(t)
+			previous := log.StdLogger()
+			t.Cleanup(func() { log.SetStdLogger(previous) })
+			app := newReader[LogMessage](t)
+			go new(CoreService).LogListener(&LogRequest{Level: LogLevel_DEBUG}, app)
+			time.Sleep(50 * time.Millisecond)
+			static.debug = true // the app's own debug mode
+			_, err := ChangeHiddifySettings(&ChangeHiddifySettingsRequest{HiddifySettingsJson: `{"log-level":"` + level + `"}`}, false)
+			require.NoError(t, err)
+
+			run(t, `{"log":{"level":"`+level+`","output":"data/box.log","timestamp":true},"outbounds":[{"type":"direct","tag":"direct"}]}`)
+			log.Debug("a detail of sing-box")
+			log.Warn("a warning of sing-box")
+			Log(LogLevel_DEBUG, LogType_CORE, "a detail of our own")
+			Log(LogLevel_WARNING, LogType_CONFIG, "a warning of our own")
+
+			content, err := os.ReadFile("data/box.log")
+			require.NoError(t, err)
+			require.Less(t, len(content), 20000)
+			var heard strings.Builder
+			for _, line := range app.all() {
+				heard.WriteString(line.Message + "\n")
+			}
+			details := 0
+			if level == "trace" || level == "debug" {
+				details = 1
+			}
+			for text, times := range map[string][2]int{
+				"a detail of sing-box":  {details, details},
+				"a warning of sing-box": {1, details}, // sing-box tells us no level, so it counts as a detail
+				"a detail of our own":   {details, details},
+				"a warning of our own":  {1, 1},
+			} {
+				require.Equal(t, times[0], strings.Count(string(content), text), "%s in the file", text)
+				require.Equal(t, times[1], strings.Count(heard.String(), text), "%s in the app", text)
+			}
+		})
+	}
+}
+
+// The app opens its own server in the process in which a session may be running
+// already, one that Android started after a restart of the phone. It waited for
+// ever then, at its logo.
+func TestTheAppCanJoinADebugSession(t *testing.T) {
+	freshCore(t)
+	previous := log.StdLogger()
+	t.Cleanup(func() { log.SetStdLogger(previous) })
+	_, err := ChangeHiddifySettings(&ChangeHiddifySettingsRequest{HiddifySettingsJson: `{"log-level":"debug"}`}, true)
+	require.NoError(t, err)
+	run(t, `{"log":{"level":"debug","output":"data/box.log"},"outbounds":[{"type":"direct","tag":"direct"}]}`)
+	directory, err := os.Getwd()
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- Setup(&SetupRequest{
+			BasePath: directory, WorkingDir: directory, TempDir: directory,
+			Listen: "127.0.0.1:0", Mode: SetupMode_GRPC_NORMAL_INSECURE,
+		}, nil)
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("the app is still waiting for the core")
+	}
+}
+
+func TestTheLogFileStaysSmall(t *testing.T) {
+	freshCore(t)
+	file, err := os.OpenFile("data/box.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	defer file.Close()
+	size := func() int64 {
+		info, err := os.Stat("data/box.log")
+		require.NoError(t, err)
+		return info.Size()
+	}
+	keeper := newLogKeeper(context.Background(), &option.LogOptions{Output: "data/box.log"})
+	keeper.begin(1000, 10*time.Millisecond)
+	line := strings.Repeat("x", 99) + "\n"
+	for range 5 {
+		file.WriteString(line)
+	}
+	time.Sleep(50 * time.Millisecond)
+	require.EqualValues(t, 500, size(), "a small one is left alone")
+	for range 20 {
+		file.WriteString(line)
+	}
+	require.Eventually(t, func() bool { return size() == 0 }, 5*time.Second, 5*time.Millisecond)
+	file.WriteString("the next line\n")
+	content, err := os.ReadFile("data/box.log")
+	require.NoError(t, err)
+	require.Equal(t, "the next line\n", string(content))
+
+	require.NoError(t, keeper.end())
+	for range 20 {
+		file.WriteString(line)
+	}
+	time.Sleep(50 * time.Millisecond)
+	require.Greater(t, size(), int64(1000), "after the session it is nobody's")
+
+	for _, elsewhere := range []*option.LogOptions{nil, {}, {Output: "stderr"}, {Output: "data/box.log", Disabled: true}} {
+		require.Empty(t, newLogKeeper(context.Background(), elsewhere).path)
+	}
+}
+
+func TestTheLogIsKeptSmallAsLongAsTheCoreRuns(t *testing.T) {
+	freshCore(t)
+	ctx := libbox.BaseContext(nil)
+	scope := adapter.NewScope(ctx, log.StdLogger())
+	keeper := newLogKeeper(ctx, &option.LogOptions{Output: "data/box.log"})
+	require.True(t, strings.HasSuffix(keeper.path, "data/box.log"), keeper.path)
+	require.NoError(t, scope.Start("keeper", keeper, adapter.StartStateInitialize))
+	require.NotNil(t, keeper.cancel)
+	require.NoError(t, scope.Close())
+	require.Nil(t, keeper.cancel)
 }

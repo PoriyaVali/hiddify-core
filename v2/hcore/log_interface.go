@@ -39,8 +39,15 @@ func (h *LogInterface) ConnectSSHAgent() (int32, error) {
 func (h *LogInterface) WriteDebugMessage(message string) {
 	h.WriteMessage(log.LevelDebug, message)
 }
+
+// WriteMessage hands a line of sing-box to the app. The line must not go through
+// Log: that writes it to sing-box's log, where it is already, and sing-box
+// hands it over again, for ever. With the log level at "debug" the core never
+// got past its start, and took the memory and the disk of the phone with it.
 func (h *LogInterface) WriteMessage(level log.Level, message string) {
-	Log(convertLogLevel(level), LogType_SERVICE, message)
+	if level := convertLogLevel(level); level >= static.logLevel && !isOwnLine(message) {
+		publishLog(level, LogType_SERVICE, message)
+	}
 }
 func convertLogLevel(level log.Level) LogLevel {
 	switch level {

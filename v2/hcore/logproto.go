@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"runtime/pprof"
+	"strings"
 	"time"
 
 	"github.com/sagernet/sing-box/log"
@@ -29,23 +30,35 @@ func logLevel(level LogLevel, msg string) {
 		log.Debug(msg)
 	}
 }
+
+// Log writes a line of the core's own: into sing-box's log, and to the app.
 func Log(level LogLevel, typ LogType, message ...any) {
 	if level < static.logLevel {
 		return
 	}
-	// if static.debug {
-	msg := fmt.Sprintf("H %v %v", typ, fmt.Sprint(message...))
-	logLevel(level, msg)
-	// fmt.Printf("%v %v %v\n", level, typ, fmt.Sprint(message...))
-	// os.Stderr.WriteString(fmt.Sprintf("%v %v %v\n", level, typ, fmt.Sprint(message...)))
-	// }
+	text := fmt.Sprint(message...)
+	logLevel(level, fmt.Sprintf("H %v %v", typ, text))
+	publishLog(level, typ, text)
+}
 
+// publishLog tells the app of a line, and writes it nowhere else.
+func publishLog(level LogLevel, typ LogType, text string) {
 	static.logObserver.Publish(&LogMessage{
 		Level:   level,
 		Type:    typ,
 		Time:    timestamppb.New(time.Now()),
-		Message: fmt.Sprint(message...),
+		Message: text,
 	})
+}
+
+// isOwnLine tells whether sing-box hands back a line that Log gave to it. It
+// arrives as "DEBUG[0046] H CORE text", with or without colours.
+func isOwnLine(message string) bool {
+	_, text, _ := strings.Cut(message, "] ")
+	mark, rest, _ := strings.Cut(text, " ")
+	typ, _, _ := strings.Cut(rest, " ")
+	_, known := LogType_value[typ]
+	return mark == "H" && known
 }
 
 func (s *CoreService) LogListener(req *LogRequest, stream grpc.ServerStreamingServer[LogMessage]) error {
